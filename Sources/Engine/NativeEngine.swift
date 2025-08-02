@@ -23,9 +23,27 @@
 import Foundation
 
 @available(macOS 10.15, iOS 13.0, watchOS 6.0, tvOS 13.0, *)
-public class NativeEngine: NSObject, Engine, URLSessionDataDelegate, URLSessionWebSocketDelegate {
+public class NativeEngine: NSObject, Engine, URLSessionDataDelegate, URLSessionWebSocketDelegate, NetworkReachabilityDelegate {
+
+    /// The current WebSocket task.
     private var task: URLSessionWebSocketTask?
+
+    /// The delegate to receive WebSocket events.
     weak var delegate: EngineDelegate?
+
+    /// Shared network reachability instance.
+    private let networkReachability = NetworkReachability.shared
+
+    public override init() {
+        super.init()
+        networkReachability.delegate = self
+    }
+    
+    deinit {
+        networkReachability.delegate = nil
+        task?.cancel()
+        task = nil
+    }
 
     public func register(delegate: EngineDelegate) {
         self.delegate = delegate
@@ -112,4 +130,37 @@ public class NativeEngine: NSObject, Engine, URLSessionDataDelegate, URLSessionW
     public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         broadcast(event: .error(error))
     }
+
+    // MARK: - NetworkReachabilityDelegate
+
+    /// Called when reachability suggests a reconnect
+    public func networkReachability(
+        _ reachability: NetworkReachability,
+        didChangeSocketState state: ReconnectSocketState
+    ) {
+        DispatchQueue.main.async { [weak self] in
+            switch state {
+            case .reconnect:
+                self?.broadcast(event: .reconnectSuggested(true))
+            }
+        }
+    }
+
+    /// Called when network availability changes.
+    public func networkReachability(
+        _ reachability: NetworkReachability,
+        didChangeAvailability availability: NetworkAvailability
+    ) {
+        DispatchQueue.main.async { [weak self] in
+            let isAvailable: Bool
+            switch availability {
+            case .available:
+                isAvailable = true
+            case .unavailable:
+                isAvailable = false
+            }
+            self?.broadcast(event: .viabilityChanged(isAvailable))
+        }
+    }
 }
+
